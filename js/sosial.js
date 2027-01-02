@@ -588,6 +588,52 @@ const kepalaProfil = (o) => {
 const tentang = (o) =>
   h('div', { class: 'box' }, h('h3', null, 'Tentang'), h('p', { class: 'about' }, o.bio || 'Belum ada keterangan.'));
 
+function hProfil(v) {
+  if (!S.uid) {
+    mintaMasuk(v, 'Masuk untuk melihat profil kamu.');
+    v.append(bawahNav('profil'));
+    return;
+  }
+  const gambar = () => {
+    v.replaceChildren(
+      atas({ kembali: 'beranda', judul: 'Profil', aksi: [] }),
+      h(
+        'main',
+        { class: 'page', style: 'padding-top:var(--top)' },
+        kepalaProfil(S.me),
+        h(
+          'div',
+          { class: 'stats' },
+          [
+            ['teman', idTeman().length, 'Teman'],
+            ['pustaka', pustaka().simpan.length, 'Tersimpan'],
+            ['pustaka', pustaka().dibaca.length, 'Bab dibaca'],
+          ].map(([ke2, n, l]) => h('a', { href: '#' + ke2 }, h('b', null, n), h('small', null, l))),
+        ),
+        tentang(S.me),
+        h(
+          'div',
+          { class: 'pad stack' },
+          h('a', { class: 'btn red', href: '#ubah', id: 'ubah-profil' }, 'Ubah profil'),
+          tombol(`Pengguna diblokir (${S.blokir.size})`, daftarBlokir),
+          staf() ? h('a', { class: 'btn', href: '#admin' }, 'Panel admin') : null,
+          tombol(
+            'Keluar',
+            async () => {
+              hasil(await sb.auth.signOut());
+              ke('beranda');
+            },
+            'keluar',
+          ),
+        ),
+      ),
+      bawahNav('profil'),
+    );
+  };
+  gambar();
+  saatData = (j) => ['orang', 'peran', 'teman'].includes(j) && gambar();
+}
+
 function hUbah(v) {
   if (!S.uid) return mintaMasuk(v, 'Masuk dulu ya.');
   const nama = h('input', { class: 'input', id: 'nm', maxlength: '20', value: S.me.username });

@@ -54,7 +54,7 @@ const bawahNav = (aktif) =>
       ['pustaka', 'Pustaka', 'save'],
       ['profil', 'Profil', 'user'],
     ].map(([k, l, i]) =>
-      h('a', { href: '#' + k, 'aria-current': aktif === k ? 'page' : null }, icon(i), t(l), k === 'global' ? titik : null),
+      h('a', { href: '#' + k, 'aria-current': aktif === k ? 'page' : null }, icon(i), l, k === 'global' ? titik : null),
     ),
   );
 
