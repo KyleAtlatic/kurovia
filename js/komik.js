@@ -1,7 +1,7 @@
 /* =====================================================================
    HALAMAN KOMIK: beranda, katalog, jadwal, peringkat, pustaka, detail, baca
    ===================================================================== */
-const saring = { q: '', genre: 'Semua', status: 'Semua', urut: 'Terbaru' };
+const saring = { q: '', genre: 'Semua', status: 'Semua', urut: 'Terbaru', sumber: 'Semua' };
 let hariPilih = new Date().getDay(),
   modeRank = 0,
   babTerbaru = true;
@@ -12,9 +12,17 @@ let slide = 0;
 let terakhirKomik = 0;
 let halamanKomik = 1;
 let komikLagi = true;
+let terbaruLagi = false; // API masih punya halaman berikutnya
+let sumberMati = [];
 let komikMemuat = false;
 let antrianKomik = [];
 const BATAS_TAMPIL_MANHWA = 12;
+
+const sumberGagal = (meta) => ['Shinigami', 'Kiryuu'].filter((s) => meta[s.toLowerCase() + '_error']);
+const catatanGagal = (gagal) =>
+  gagal.length
+    ? h('p', { class: 'hint pad' }, gagal.join(' dan ') + ' sedang tidak bisa diambil, jadi daftarnya belum lengkap.')
+    : '';
 
 function ambilUnikManhwa(items, existing = []) {
   const ids = new Set(existing.map((k) => k.id));
@@ -30,13 +38,15 @@ function ambilUnikManhwa(items, existing = []) {
 async function muatKomik(paksa) {
   if (!paksa && S.komik && Date.now() - terakhirKomik < 60000) return;
   try {
-    const { items } = await fetchLatest(1, 48);
+    const { items, meta } = await fetchLatest(1);
     const semua = ambilUnikManhwa(items);
     S.komikAda = true;
     S.komik = semua.slice(0, BATAS_TAMPIL_MANHWA);
     antrianKomik = semua.slice(BATAS_TAMPIL_MANHWA);
     halamanKomik = 1;
-    komikLagi = antrianKomik.length > 0 || items.length > 0;
+    terbaruLagi = Boolean(meta.has_next);
+    komikLagi = antrianKomik.length > 0 || terbaruLagi;
+    sumberMati = sumberGagal(meta);
     terakhirKomik = Date.now();
   } catch (e) {
     console.warn('Gagal memuat Manhwa dari Shinigami API:', e);
@@ -56,14 +66,14 @@ async function muatKomikBerikutnya() {
     let percobaan = 0;
 
     // Use queued entries first. Fetch the next source page only when needed.
-    while (tambahan.length === 0 && komikLagi && percobaan < 5) {
+    while (tambahan.length === 0 && terbaruLagi && percobaan < 5) {
       const halaman = halamanKomik + 1;
-      const { items } = await fetchLatest(halaman, 48);
+      const { items, meta } = await fetchLatest(halaman);
       halamanKomik = halaman;
+      terbaruLagi = Boolean(meta.has_next);
       const unik = ambilUnikManhwa(items, S.komik);
       tambahan = unik.splice(0, BATAS_TAMPIL_MANHWA);
       antrianKomik.push(...unik);
-      komikLagi = items.length > 0;
       percobaan += 1;
     }
 
@@ -71,7 +81,7 @@ async function muatKomikBerikutnya() {
       S.komik.push(...tambahan);
       terakhirKomik = Date.now();
     }
-    komikLagi = antrianKomik.length > 0 || komikLagi;
+    komikLagi = antrianKomik.length > 0 || terbaruLagi;
     return tambahan.length;
   } catch (e) {
     console.warn('Gagal memuat halaman Manhwa berikutnya:', e);
@@ -138,6 +148,7 @@ const kartu = (k, rank) =>
       h(
         'div',
         { class: 'flags' },
+        k.sumber ? h('span', { class: 'source-tag' }, k.sumber === 'kiryuu' ? 'Kiryuu' : 'Shinigami') : null,
         rank ? h('span', { class: rank === 1 ? 'r1' : '' }, '#' + rank) : null,
         k.rating ? h('span', { class: 'rate' }, '★ ' + k.rating.toFixed(1)) : null,
       ),
@@ -231,17 +242,15 @@ const hero = (pilihan, rank) => {
         { class: 'tags' },
         k.genre.slice(0, 4).map((g) => h('span', { class: 'tag' }, g)),
       ),
-      h(
-        'div',
-        { class: 'aksi' },
-        h(
-          'a',
-          { class: 'btn red', href: akhir ? '#baca-' + encodeURIComponent(akhir.url || akhir.id) : '#detail-' + k.id },
-          icon('play', true),
-          akhir ? 'Baca Chapter ' + akhir.nomor : 'Baca sekarang',
-        ),
-        akhir ? h('a', { class: 'btn', href: '#detail-' + k.id }, icon('info'), 'Detail') : null,
-      ),
+      akhir
+        ? h(
+            'a',
+            { class: 'btn red wide', href: '#baca-' + encodeURIComponent(akhir.url || akhir.id) },
+            icon('play', true),
+            'Baca Chapter ' + akhir.nomor,
+          )
+        : '',
+      h('a', { class: 'btn wide', href: '#detail-' + k.id }, icon('info'), 'Detail komik'),
       h(
         'div',
         { class: 'slides' },
@@ -275,23 +284,21 @@ async function hBeranda(v) {
   if (!pilihan.length) pilihan = S.komik.slice(0, 5);
   const p = pustaka();
   const lanjut = p.riwayat.map((r) => ({ ...r, k: cariKomik(r.komik, p) })).find((r) => r.k);
-  const total = Number(lanjut?.k.latest_chapter) || 0;
-  const adaHitungan = S.komik.some((k) => k.dibaca > 0);
-  const rel = (list, nomor) =>
-    h('div', { class: 'rel' }, list.map((k, i) => kartu(k, nomor ? i + 1 : 0)));
   const populer = h('div');
-  const isiPopuler = (g) => {
-    const list = [...S.komik]
-      .sort((a, b) => b.dibaca - a.dibaca)
-      .filter((k) => g === 'Semua' || k.genre.includes(g))
-      .slice(0, 8);
-    populer.replaceChildren(list.length ? rel(list, adaHitungan) : kosong('Belum ada komik di genre ini.'));
-  };
+  const isiPopuler = (g) =>
+    populer.replaceChildren(
+      kisi(
+        [...S.komik]
+          .sort((a, b) => b.dibaca - a.dibaca)
+          .filter((k) => g === 'Semua' || k.genre.includes(g))
+          .slice(0, 6),
+        'Belum ada komik di genre ini.',
+        rank,
+      ),
+    );
   isiPopuler('Semua');
-  const tamat = S.komik.filter((k) => k.status === 'Tamat').slice(0, 8);
-  const waktu = (k) => Date.parse(k.diperbarui) || 0;
-  const baru = [...S.komik].sort((a, b) => waktu(b) - waktu(a)).slice(0, 6);
-  const akhirChat = globalTampil().slice(-2);
+  const tamat = S.komik.filter((k) => k.status === 'Tamat').slice(0, 6);
+  const akhirChat = S.global.slice(-2);
   const obrolanGlobal = h(
     'a',
     { class: 'lounge', href: '#global' },
@@ -300,31 +307,6 @@ async function hBeranda(v) {
       ? akhirChat.map((m) => h('p', null, h('b', null, pengguna(m.sender).username + ': '), cuplikan(m)))
       : h('p', null, S.uid ? 'Belum ada obrolan. Mulai duluan!' : 'Masuk untuk ngobrol dengan pembaca lain.'),
     h('span', { class: 'btn small red' }, S.uid ? 'Buka chat' : 'Masuk'),
-  );
-  const j = new Date().getHours();
-  const salam = j < 11 ? 'Selamat pagi' : j < 15 ? 'Selamat siang' : j < 18 ? 'Selamat sore' : 'Selamat malam';
-  const cariPil = h(
-    'button',
-    {
-      class: 'cari-pil',
-      type: 'button',
-      onclick: () => {
-        ke('katalog');
-        setTimeout(() => $('#cari')?.focus(), 80);
-      },
-    },
-    icon('search'),
-    'Cari judul atau penulis',
-  );
-  const pintas = h(
-    'nav',
-    { class: 'pintas', 'aria-label': 'Pintasan' },
-    [
-      ['katalog', 'Katalog', 'grid'],
-      ['pustaka', 'Tersimpan', 'save'],
-      ['teman', 'Chat privat', 'user'],
-      ['suara', 'Voice room', 'mic'],
-    ].map(([t, l, i]) => h('a', { href: '#' + t }, h('span', null, icon(i)), l)),
   );
   const atasnya = atas({ polos: !!S.komik.length });
   v.append(
@@ -337,35 +319,29 @@ async function hBeranda(v) {
             h(
               'div',
               { class: 'sapa' },
-              h('p', null, S.uid && S.me ? salam + ', ' + S.me.username : salam),
+              h('p', null, S.uid && S.me ? 'Halo, ' + S.me.username : 'Halo'),
               h('h1', null, 'Mau baca apa?'),
             ),
-            cariPil,
             hero(pilihan, rank),
-            pintas,
             lanjut
               ? h(
-                  'a',
-                  { class: 'lanjut', href: '#baca-' + encodeURIComponent(lanjut.bab) },
-                  h('div', { class: 'cover' }, sampul(lanjut.k)),
-                  h(
-                    'div',
-                    { class: 'grow' },
-                    h('b', null, lanjut.k.judul),
-                    h('span', { class: 'hint' }, 'Lanjutkan Chapter ' + lanjut.nomor + (total ? ' dari ' + total : '')),
-                    total
-                      ? h('span', { class: 'maju' }, h('i', { style: `width:${Math.min(100, (lanjut.nomor / total) * 100)}%` }))
-                      : null,
+                  'div',
+                  { class: 'box', style: 'padding:0;overflow:hidden' },
+                  barisKomik(
+                    lanjut.k,
+                    `Lanjut baca Chapter ${lanjut.nomor}`,
+                    null,
+                    'baca-' + encodeURIComponent(lanjut.bab),
                   ),
-                  h('span', { class: 'putar' }, icon('play', true)),
                 )
               : null,
-            judulBagian(adaHitungan ? 'Paling banyak dibaca' : 'Jelajahi per genre', 'peringkat'),
-            chips(['Semua', ...genreSemua()], 'Semua', isiPopuler),
-            populer,
+            catatanGagal(sumberMati),
             judulBagian('Baru diperbarui', 'katalog'),
-            h('div', { class: 'grid tiga' }, baru.map((k) => kartu(k))),
-            tamat.length ? [judulBagian('Sudah tamat', 'katalog'), rel(tamat)] : null,
+            kisi(S.komik.slice(0, 12), ''),
+            chips(['Semua', ...genreSemua()], 'Semua', isiPopuler),
+            judulBagian('Paling banyak dibaca', 'peringkat'),
+            populer,
+            tamat.length ? [judulBagian('Sudah tamat', 'katalog'), kisi(tamat, '')] : null,
           ]
         : kosong(
             petunjukKomik(),
@@ -397,29 +373,60 @@ async function hKatalog(v) {
   await muatKomik();
   const hasilnya = h('div');
   const areaMuat = h('div', { class: 'pad', style: 'display:flex;justify-content:center;padding-bottom:28px' });
+  const catatan = h('div');
   let nomorCari = 0;
+  let tunda;
+  let cari = { q: '', items: [], halaman: 0, lagi: false, gagal: [] };
+  bersihkan.push(() => clearTimeout(tunda));
+  const ambilHasil = async (q, halaman) => {
+    const { items, meta } = await searchComics(q, halaman);
+    if (q !== saring.q.trim()) return; // jawaban untuk ketikan yang sudah berubah
+    const lama = halaman > 1 ? cari.items : [];
+    cari = {
+      q,
+      halaman,
+      items: [...lama, ...ambilUnikManhwa(items, lama)],
+      lagi: Boolean(meta.has_next),
+      gagal: sumberGagal(meta),
+    };
+  };
   const isi = async () => {
     const q = saring.q.trim();
     const token = ++nomorCari;
+    // Filter sumber berlaku untuk semua judul yang sudah diambil, bukan hanya 12 pertama.
+    if (saring.sumber !== 'Semua' && !q) {
+      S.komik.push(...antrianKomik.splice(0));
+      komikLagi = terbaruLagi;
+    }
     let sumber = S.komik;
+    let dariApi = false;
 
     if (q) {
       try {
-        const { items } = await searchComics(q, 1, 50);
-        if (token !== nomorCari) return;
-        sumber = items.map(normalizeListItem);
+        if (cari.q !== q) {
+          hasilnya.replaceChildren(kosong('Mencari…'));
+          catatan.replaceChildren();
+          areaMuat.replaceChildren();
+          await ambilHasil(q, 1);
+        }
       } catch (error) {
         console.warn('Pencarian API gagal, memakai data yang sudah dimuat:', error);
       }
+      if (token !== nomorCari || q !== saring.q.trim()) return;
+      if (cari.q === q) {
+        sumber = cari.items;
+        dariApi = true;
+      }
     }
-    if (token !== nomorCari) return;
 
-    const query = q.toLowerCase();
+    // Hasil dari API tidak disaring ulang menurut judul: sumbernya bisa cocok lewat judul lain.
+    const query = dariApi ? '' : q.toLowerCase();
     const list = sumber.filter(
       (k) =>
         (!query || (k.judul + ' ' + k.penulis).toLowerCase().includes(query)) &&
         (saring.genre === 'Semua' || k.genre.includes(saring.genre)) &&
-        (saring.status === 'Semua' || k.status === saring.status),
+        (saring.status === 'Semua' || k.status === saring.status) &&
+        (saring.sumber === 'Semua' || k.sumber === saring.sumber.toLowerCase()),
     );
     list.sort(
       {
@@ -433,9 +440,26 @@ async function hKatalog(v) {
         'A-Z': (a, b) => a.judul.localeCompare(b.judul),
       }[saring.urut],
     );
-    hasilnya.replaceChildren(kisi(list, sumber.length ? 'Komik tidak ditemukan. Coba filter lain.' : petunjukKomik()));
+    const kalauKosong = q || sumber.length ? 'Komik tidak ditemukan. Coba kata atau filter lain.' : petunjukKomik();
+    hasilnya.replaceChildren(kisi(list, kalauKosong));
+    catatan.replaceChildren(catatanGagal(q ? (dariApi ? cari.gagal : []) : sumberMati));
     areaMuat.replaceChildren();
-    if (!q && komikLagi) {
+    if (dariApi && cari.lagi) {
+      const btn = h('button', { class: 'btn red', type: 'button' }, 'Muat hasil lainnya');
+      btn.onclick = async () => {
+        btn.disabled = true;
+        btn.textContent = 'Mencari…';
+        try {
+          await ambilHasil(q, cari.halaman + 1);
+          isi();
+        } catch (error) {
+          btn.disabled = false;
+          btn.textContent = 'Coba Muat Lagi';
+          console.warn(error);
+        }
+      };
+      areaMuat.append(btn);
+    } else if (!q && komikLagi) {
       const btn = h('button', { class: 'btn red', type: 'button' }, 'Muat Manhwa Lainnya');
       btn.onclick = async () => {
         if (komikMemuat) return;
@@ -491,7 +515,8 @@ async function hKatalog(v) {
           value: saring.q,
           oninput: (e) => {
             saring.q = e.target.value;
-            isi();
+            clearTimeout(tunda);
+            tunda = setTimeout(isi, 500); // tunggu selesai mengetik
           },
         }),
         h(
@@ -501,11 +526,16 @@ async function hKatalog(v) {
           pilih('f-urut', 'urut', ['Terbaru', 'Populer', 'Rating', 'A-Z'], 'Urutkan'),
         ),
       ),
+      chips(['Semua', 'Shinigami', 'Kiryuu'], saring.sumber, (s) => {
+        saring.sumber = s;
+        isi();
+      }),
       chips(['Semua', ...genreSemua()], saring.genre, (g) => {
         saring.genre = g;
         isi();
       }),
       h('div', { style: 'height:10px' }),
+      catatan,
       hasilnya,
       areaMuat,
     ),
@@ -690,6 +720,16 @@ async function hDetail(v, id) {
           null,
           h('h1', null, k.judul),
           h('p', { class: 'hint' }, [k.penulis, k.status].filter(Boolean).join(', ')),
+          h(
+            'p',
+            { class: 'source-detail', style: 'margin-top:8px;font-size:12px;color:#9eafd0' },
+            'Sumber data: ',
+            h(
+              'a',
+              { href: k.sourceUrl || 'https://s2.shinigami.mx', target: '_blank', rel: 'noopener noreferrer' },
+              k.sumber === 'kiryuu' ? 'Kiryuu' : 'Shinigami',
+            ),
+          ),
           h(
             'div',
             { class: 'meta', style: 'margin-top:6px' },

@@ -1,19 +1,26 @@
 /* ================================================================
-   KUROVIA — Shinigami API client (Vercel)
+   KUROVIA — klien API komik (Shinigami + Kiryuu, Vercel)
    ================================================================ */
-const KUROVIA_API_BASE = (window.KUROVIA_API_BASE || 'https://kurovia-api.vercel.app').replace(/\/+$/, '');
+const KUROVIA_API_BASE = (window.KUROVIA_API_BASE || 'https://kurovia-api-node.vercel.app').replace(/\/+$/, '');
 const KUROVIA_CACHE = new Map();
 const apiImage = (url) => (url ? KUROVIA_API_BASE + '/api/image?url=' + encodeURIComponent(url) : '');
 
-async function apiRequest(path) {
+// Yang disimpan adalah promise-nya, jadi permintaan sama yang masih berjalan tidak dikirim dua kali.
+function apiRequest(path) {
   const url = KUROVIA_API_BASE + path;
   const cached = KUROVIA_CACHE.get(url);
   if (cached && Date.now() - cached.time < 30000) return cached.data;
+  const data = ambilJson(url);
+  KUROVIA_CACHE.set(url, { time: Date.now(), data });
+  data.catch(() => KUROVIA_CACHE.delete(url));
+  return data;
+}
+
+async function ambilJson(url) {
   const response = await fetch(url, { method: 'GET', headers: { Accept: 'application/json' } });
-  if (!response.ok) throw new Error('Shinigami API HTTP ' + response.status);
+  if (!response.ok) throw new Error('Kurovia API HTTP ' + response.status);
   const json = await response.json();
   if (json.status === false || json.success === false) throw new Error(json.message || 'Kurovia API error');
-  KUROVIA_CACHE.set(url, { time: Date.now(), data: json });
   return json;
 }
 
@@ -31,16 +38,10 @@ async function fetchLatest(page = 1, perPage = 20) {
   };
 }
 
-async function searchComics(q, page = 1, perPage = 20) {
-  const [a, b] = await Promise.allSettled([
-    apiRequest('/api/search?q=' + encodeURIComponent(q) + '&page=' + page),
-    apiRequest('/api/kiryuu/search?q=' + encodeURIComponent(q) + '&page=' + page),
-  ]);
-  const items = [];
-  if (a.status === 'fulfilled' && Array.isArray(a.value.data)) items.push(...a.value.data);
-  if (b.status === 'fulfilled' && Array.isArray(b.value.data)) items.push(...b.value.data);
-  if (!items.length && a.status === 'rejected' && b.status === 'rejected') throw a.reason;
-  return { items, meta: { sources: ['shinigami', 'kiryuu'] } };
+// /api/search sudah menggabungkan Shinigami dan Kiryuu, terbaru di atas.
+async function searchComics(q, page = 1) {
+  const json = await apiRequest('/api/search?q=' + encodeURIComponent(q) + '&page=' + page);
+  return { items: Array.isArray(json.data) ? json.data : [], meta: json };
 }
 
 async function fetchDetail(slug) {
@@ -98,7 +99,8 @@ function normalizeListItem(item = {}) {
           url: chapter.url || chapter.slug || '',
         }))
       : [],
-    latest_chapter: item.last_chapter?.chapter ?? item.latest_chapter ?? item.total_chapter ?? null,
+    // API mengirim "" bila chapter belum diketahui.
+    latest_chapter: item.last_chapter?.chapter || item.latest_chapter || item.total_chapter || null,
     diperbarui: item.updated_at || item.latest_chapter_at || item.release_date || item.created_at || '',
   };
 }
@@ -162,6 +164,9 @@ function dariDetail(id, detail) {
     hari: null,
     diperbarui: detail.updated_at || new Date().toISOString(),
     latest_chapter: null,
-    bab: normalizeChapterEntries(detail.chapters || []),
+    // Urut dari chapter pertama: dipakai "Mulai baca" dan tombol Sebelumnya/Berikutnya.
+    bab: normalizeChapterEntries(detail.chapters || []).sort((a, b) =>
+      String(a.nomor).localeCompare(String(b.nomor), undefined, { numeric: true }),
+    ),
   };
 }
