@@ -3,7 +3,22 @@
    ================================================================ */
 const KUROVIA_API_BASE = (window.KUROVIA_API_BASE || 'https://kurovia-api-node.vercel.app').replace(/\/+$/, '');
 const KUROVIA_CACHE = new Map();
-const apiImage = (url) => (url ? KUROVIA_API_BASE + '/api/image?url=' + encodeURIComponent(url) : '');
+const PROXY_GAMBAR = KUROVIA_API_BASE + '/api/image?url=';
+const apiImage = (url) => (url ? PROXY_GAMBAR + encodeURIComponent(url) : '');
+
+// Bila proxy gagal (domain gambar belum diizinkan atau ditolak sumbernya), browser mengambil
+// langsung dari alamat asli tanpa Referer. Dicoba sekali saja per gambar.
+addEventListener(
+  'error',
+  ({ target }) => {
+    if (target.tagName !== 'IMG' || !target.src.startsWith(PROXY_GAMBAR)) return;
+    const asli = decodeURIComponent(target.src.slice(PROXY_GAMBAR.length));
+    if (!asli.startsWith('https://')) return;
+    target.referrerPolicy = 'no-referrer';
+    target.src = asli;
+  },
+  true,
+);
 
 // Yang disimpan adalah promise-nya, jadi permintaan sama yang masih berjalan tidak dikirim dua kali.
 function apiRequest(path) {
