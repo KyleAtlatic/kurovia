@@ -35,12 +35,8 @@ Lalu buka <http://localhost:8000>.
 ## Deploy
 
 - Web: GitHub Pages, dari isi repo ini.
-- API: repo terpisah `kurovia-api`. Alamatnya diatur di `js/api.js` (`KUROVIA_API_BASE`).
+- API: backend Node.js terpisah di Vercel (`kurovia-api-node.vercel.app`). Alamatnya diatur di `js/api.js` (`KUROVIA_API_BASE`).
 - Voice room: jalankan `database/tambahan-voice.sql` sekali di Supabase > SQL Editor.
-
-- Chat pribadi tanpa berteman: jalankan `database/chat-tanpa-berteman.sql` sekali di Supabase > SQL Editor.
-
-- Blokir pengguna: jalankan `database/blokir.sql` sekali di Supabase > SQL Editor.
 
 Di `js/inti.js` hanya boleh ada publishable/anon key Supabase, **jangan pernah** `service_role`.
 
